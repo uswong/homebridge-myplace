@@ -142,7 +142,7 @@ class Cmd5Accessory
       // No need to update config anymore as it is no longer cached, only the Characteristic values are.
       this.name = getAccessoryName( this.config );
       this.displayName = getAccessoryDisplayName( this.config );
-
+      this.linkedTypes = this.config.linkedTypes;
 
       // Everything that needs to talk to the device now goes through the queue
       this.queue = null;

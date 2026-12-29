@@ -712,9 +712,9 @@ class Cmd5Platform
    // The delay definitions are not meant to be changed, except for unit testing
    // ==========================================================================
    // staggeredStartDelay - These would be for just polling and to be nice to the system.
-   // queuedStartDelay - As this is both IOS and polling, the delay only happens to 
+   // queuedStartDelay - As this is both IOS and polling, the delay only happens to
    // the low priority polling.
-   startPolling( queuedStartDelay = 40000 )
+   startPolling( queuedStartDelay = 3000 )
    {
       // Check for any queued characteristics
       if ( Object.keys( settings.listOfCreatedPriorityQueues ).length == 0 )

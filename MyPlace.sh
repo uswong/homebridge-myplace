@@ -47,6 +47,7 @@ debugSpecified=false
 fanSpeed=false
 sameAsCached=false
 myZoneAssigned=false
+forceRefresh=false
 fspeed="low"
 lightID=""
 thingID=""
@@ -198,13 +199,22 @@ function queryAirCon()
    if [[ -f "$dateFile" && -f "$MY_AIRDATA_FILE" ]]; then
       tf=$(cat "$dateFile")
       dt=$(( t0 - tf ))
-      if [ "$dt" -le 120 ]; then
+
+      if [[ "$forceRefresh" = true ]]; then
+         # A forced refresh can reuse recently updated cache < 30s old
+         if [ "$dt" -ge 0 ] && [ "$dt" -lt 30 ]; then
+            useFileCache=true
+         fi
+
+      elif [ "$dt" -ge 0 ] && [ "$dt" -lt 60 ]; then
+         # Normal Get uses the 60-second cache.
          useFileCache=true
-      elif [[ "$dt" -gt 180  &&  -f "$lockFile" ]]; then # an earlier curl may have timed out
+
+      elif [ -f "$lockFile" ]; then # an earlier curl may have timed out
          tlf=$(cat "$lockFile")
          dtlf=$(( t0 - tlf ))
 
-         # If earlier curl timed out, recover by removing the lockFile and try again in 1.2s (max 5 tries)
+         # If earlier curl indeed has timed out, recover by removing the lockFile and try again in 1.2s (max 5 tries)
          if [ "$dtlf" -ge 60 ]; then
             rm "$lockFile"
             rc=99
@@ -269,11 +279,11 @@ function queryAirCon()
       echo "$t0" > "$lockFile"
       myAirData=$( curl --fail -s -g "$url")
       rc=$?
+      t2=$(date '+%s')
       if [ "$rc" = "0" ]; then
          #Need to parse to ensure the json file is not empty
          parseMyAirDataWithJq ".aircons.$ac.info" "${exitOnFail}"
          if [ "$rc" = "0" ]; then
-            t2=$(date '+%s')
             echo "$t2" > "$dateFile"  # overwrite $dateFile
             #if $myAirData is not the same as the cached file, overwrite it with the new $myAirData
             if [ -f "$MY_AIRDATA_FILE" ]; then isMyAirDataSameAsCached; fi
@@ -404,8 +414,12 @@ function updateMyAirDataCachedFile()
    local jqPathToSetJson
    local jqPathToSetJsonState
 
-   local JqHeader=${url:$((${#IP}+13)):8}
-   local setJqPath=${url:$((${#IP}+13)):100}
+   #local JqHeader=${url:$((${#IP}+13)):8}
+   #local setJqPath=${url:$((${#IP}+13)):100}
+
+   local setJqPath="${url#http://"$IP":"$PORT"/}"
+   local JqHeader="${setJqPath:0:8}"
+
    setNumber=$(echo "$setJqPath"|grep 'value\|setTemp\|countDownTo\|myZone')
    setMode=$(echo "$setJqPath"|grep mode)
 
@@ -922,13 +936,16 @@ if [ $argEND -ge $argSTART ]; then
             thingID="${v:6}"
             thingSpecified=true
             ;;
+         refreshCache)
+            forceRefresh=true
+            ;;
          *)
             #
             # See if the option is in the format of an IP
             #
             if expr "$v" : '[0-9]*\.[0-9]*\.[0-9]*\.[0-9]*[:0-9]*[-a-z]*$' >/dev/null; then
                IP=$(echo "$v"|cut -d":" -f1|cut -d"-" -f1)
-               PORT=$(echo "$v"|cut -d":" -f2)
+               PORT=$(echo "$v"|cut -d":" -f2|cut -d"-" -f1)
                if ! expr "$PORT" : '[0-9]*$' > /dev/null; then
                   PORT=2025
                fi
@@ -1112,6 +1129,43 @@ if [ "$io" = "Get" ]; then
             fi
          fi
       ;;
+      CurrentFanState )
+         # use Fanv2 CurrentFanState characteristic to determine the animated fan is rotating or not
+         # if the zone is open and Active is On, then CurrentFanState=2
+         # if the zone is open and Active is Off, then CurrentFanState=1
+         # if the zone is close, CurrentFanState=0
+         #
+         # Note: Although Apple Home currently appears to ignore CurrentFanState for fan icon animation,
+         # the characteristic remains part of the HomeKit specification.
+         # Retain for potential future Apple Home improvements.
+
+         if [ $zoneSpecified = true ]; then
+            # Damper open/closed = Switch on/off = 1/0
+            parseMyAirDataWithJq ".aircons.$ac.zones.$zone.state"
+            if [ "$jqResult" = "open" ]; then
+               parseMyAirDataWithJq ".aircons.$ac.info.state"
+               if [ "$jqResult" = "off" ]; then
+                  echo 1
+                  exit 0
+               else
+                  echo 2
+                  exit 0
+               fi
+            else
+               echo 0
+               exit 0
+            fi
+         elif [ $lightSpecified = true ]; then
+            parseMyAirDataWithJq ".myLights.lights.\"${lightID}\".state"
+            if [ "$jqResult" = "on" ]; then
+               echo 2
+               exit 0
+            else
+               echo 0
+               exit 0
+            fi
+         fi
+      ;;
       RotationDirection )
          # use Fanv2 RotationDirection characteristic for myZone open or close
          if [ $zoneSpecified = true ]; then
@@ -1149,7 +1203,7 @@ if [ "$io" = "Get" ]; then
                      exit 0
                   ;;
                   * )
-                     # If anythin else is retruned than "vent", set to 0 (Off).
+                     # If anything else is retruned than "vent", set to 0 (Off).
                      echo 0
                      exit 0
                   ;;
@@ -1167,7 +1221,7 @@ if [ "$io" = "Get" ]; then
                      exit 0
                   ;;
                   * )
-                     # If anythin else is retruned than "vent", set to 0 (Off).
+                     # If anything else is retruned than "vent", set to 0 (Off).
                      echo 0
                      exit 0
                   ;;

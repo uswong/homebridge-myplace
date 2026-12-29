@@ -121,6 +121,7 @@ class Cmd5PriorityPollingQueue
          {
             // Reject Set requests to change Fanv2 rotationSpeed or to turn off myZone for zones with temperature sensors
             if ( this.typeIndex == 20 && this.displayName.match ( / Zone$/ ) &&
+                 this.linkedTypes &&
                   ( characteristicString == 'RotationSpeed' ||
                     ( characteristicString == 'RotationDirection' && value == 1 )
                   )
@@ -363,7 +364,7 @@ class Cmd5PriorityPollingQueue
 
       this.inProgressGets ++;
 
-      this.qGetValue( entry.accessory, entry.accTypeEnumIndex, entry.characteristicString, entry.timeout, function ( error, properValue )
+      this.qGetValue( entry.accessory, entry.accTypeEnumIndex, entry.characteristicString, entry.timeout, false, function ( error, properValue )
       {
          let queue = entry.accessory.queue;
 
@@ -431,7 +432,7 @@ class Cmd5PriorityPollingQueue
       queue.inProgressGets ++;
 
       // isLowPriority is set to true,
-      queue.qGetValue( entry.accessory, entry.accTypeEnumIndex, entry.characteristicString, entry.timeout, function ( error, properValue )
+      queue.qGetValue( entry.accessory, entry.accTypeEnumIndex, entry.characteristicString, entry.timeout, entry.isCycleLeader === true, function ( error, properValue )
       {
          // For the next one
          queue.inProgressGets --;
@@ -469,9 +470,17 @@ class Cmd5PriorityPollingQueue
             queue.pauseQueue( entry.accessory.queue );
          }
 
-         // Now that this one has been processed, schedule it again for next time
-         queue.scheduleLowPriorityEntry( entry )
+         // Now that this Get has completed, advance to the next fixed polling slot.
+         const now = Date.now();
 
+         do
+         {
+            entry.nextPollTime += entry.interval;
+         }
+         while ( entry.nextPollTime <= now );
+
+         // Schedule the next polling slot.
+         queue.scheduleLowPriorityEntry( entry );
       });
    }
 
@@ -492,12 +501,18 @@ class Cmd5PriorityPollingQueue
    //           the CMD5_ACC_TYPE_ENUM.
    //
    // ***********************************************
-   qGetValue( accessory, accTypeEnumIndex, characteristicString, timeout, callback )
+   qGetValue( accessory, accTypeEnumIndex, characteristicString, timeout, refreshCache, callback )
    {
       let self = accessory;
       let queue = accessory.queue;
+      let refreshOption =
+         refreshCache && self.state_cmd.includes("MyPlace.sh")
+            ? " refreshCache"
+            : "";
 
-      let cmd = self.state_cmd_prefix + self.state_cmd + ' Get "' + self.displayName + '" ' + "'" + characteristicString + "'" + self.state_cmd_suffix;
+      let cmd = self.state_cmd_prefix + self.state_cmd + ' Get "' + self.displayName + '" ' + "'" + characteristicString + "'" + self.state_cmd_suffix + refreshOption;
+
+      if ( settings.cmd5Dbg && refreshCache ) self.log.info( `cmd = ${ cmd}` );
 
       if ( settings.cmd5Dbg ) self.log.debug( `getValue: accTypeEnumIndex:( ${ accTypeEnumIndex } )-"${ characteristicString }" function for: ${ self.displayName } cmd: ${ cmd } timeout: ${ timeout }` );
 
@@ -915,31 +930,49 @@ class Cmd5PriorityPollingQueue
       }
    }
 
-   scheduleLowPriorityEntry( entry )
+   scheduleLowPriorityEntry( entry, pollingDelay = entry.interval )
    {
-      let accessory = entry.accessory;
-      let queue = entry.accessory.queue;
+      const accessory = entry.accessory;
+      const queue = accessory.queue;
 
-      if ( settings.cmd5Dbg ) accessory.log.debug( `Scheduling Poll of index: ${ entry.accTypeEnumIndex } characteristic: ${ entry.characteristicString } for: ${ accessory.displayName } timeout: ${ entry.timeout } interval: ${ entry.interval }` );
+      const key = accessory.uuid + ":" + entry.accTypeEnumIndex;
 
-      // Clear polling
-      if ( queue.listOfRunningPolls &&
-           queue.listOfRunningPolls[ accessory.displayName + entry.accTypeEnumIndex ] == undefined )
-              clearTimeout( queue.listOfRunningPolls[ accessory.displayName + entry.accTypeEnumIndex ] );
-
-      queue.listOfRunningPolls[ accessory.displayName + entry.accTypeEnumIndex ] = setTimeout( ( ) =>
+      // Initialize the fixed polling schedule on first use.
+      if ( entry.nextPollTime === undefined )
       {
-         // If the queue was busy/not available, schedule the entry at a later time
-         if ( queue.processQueueFunc( LOW_PRIORITY_GET, queue, entry ) == false )
-         {
-            if ( settings.cmd5Dbg ) accessory.log.debug( `processsQueue returned false` );
+         entry.nextPollTime = Date.now() + pollingDelay;
+      }
 
-            queue.scheduleLowPriorityEntry( entry );
+      // Calculate time until the next scheduled poll.
+      const delay = Math.max(0, entry.nextPollTime - Date.now());
+
+      if ( queue.listOfRunningPolls[key] !== undefined )
+      {
+         clearTimeout(queue.listOfRunningPolls[key]);
+      }
+
+      queue.listOfRunningPolls[key] = setTimeout(() =>
+      {
+         delete queue.listOfRunningPolls[key];
+
+         // Attempt polling through the existing WoRm2 queue.
+         const accepted = queue.processQueueFunc(
+            LOW_PRIORITY_GET,
+            queue,
+            entry
+         );
+
+         if ( accepted === false )
+         {
+            // Queue unavailable: retry shortly.
+            queue.listOfRunningPolls[key] = setTimeout(() =>
+            {
+               queue.scheduleLowPriorityEntry(entry, 0);
+            }, 250);
          }
 
-      }, entry.interval);
+      }, delay);
    }
-
 
    pauseQueue( queue )
    {
@@ -985,11 +1018,23 @@ class Cmd5PriorityPollingQueue
       queue.lowPriorityQueueIndex = 0 ;
 
       let delay = 0;
-      let staggeredDelays = [ 3000, 6000, 9000, 12000 ];
-      let staggeredDelaysLength = staggeredDelays.length;
-      let staggeredDelayIndex = 0;
-      let lastAccessoryUUID = ""
       let allDoneCount = 0;
+
+      // Automatically adjust startup staggering
+      const totalCharacteristics = queue.lowPriorityQueue.length;
+      const maxStaggerDuration = 30000; // 30 seconds
+      const minStaggerDelay = 100;      // 100 ms
+      const maxStaggerDelay = 500;      // 500 ms
+
+      const staggerDelay = Math.max(
+         minStaggerDelay,
+         Math.min(
+            maxStaggerDelay,
+            Math.floor(maxStaggerDuration / Math.max(1, totalCharacteristics))
+         )
+      );
+
+      if ( settings.cmd5Dbg ) this.log.info( `totalCharacteristics = ${ totalCharacteristics }, staggerDelay = ${ staggerDelay } ms`);
 
       if ( settings.cmd5Dbg ) this.log.debug( `enablePolling for the first time` );
 
@@ -1005,6 +1050,10 @@ class Cmd5PriorityPollingQueue
       {
          queue.lowPriorityQueue.forEach( ( entry, entryIndex ) =>
          {
+            // Identify the characteristic responsible for
+            // refreshing the cache every polling cycle.
+            entry.isCycleLeader = (entryIndex === 0);
+
             allDoneCount ++;
             setTimeout( ( ) =>
             {
@@ -1021,9 +1070,9 @@ class Cmd5PriorityPollingQueue
                   }
                }
 
-               if ( settings.cmd5Dbg ) entry.accessory.log.debug( `Kicking off polling for: ${ entry.accessory.displayName } ${ entry.characteristicString } interval:${ entry.interval }, staggered:${ staggeredDelays[ staggeredDelayIndex ] }` );
+               if ( settings.cmd5Dbg ) entry.accessory.log.debug( `Kicking off polling for: ${ entry.accessory.displayName } ${ entry.characteristicString } interval:${ entry.interval }, staggered:${ staggerDelay }` );
 
-               queue.scheduleLowPriorityEntry( entry );
+               queue.scheduleLowPriorityEntry( entry, 0 );
 
                if ( entryIndex == queue.lowPriorityQueue.length -1 )
                {
@@ -1045,15 +1094,7 @@ class Cmd5PriorityPollingQueue
 
             }, delay );
 
-            if ( staggeredDelayIndex++ >= staggeredDelaysLength )
-               staggeredDelayIndex = 0;
-
-            if ( lastAccessoryUUID != entry.accessory.uuid )
-               staggeredDelayIndex = 0;
-
-            lastAccessoryUUID = entry.accessory.uuid;
-
-            delay += staggeredDelays[ staggeredDelayIndex ];
+            delay += staggerDelay;
 
          });
       }
