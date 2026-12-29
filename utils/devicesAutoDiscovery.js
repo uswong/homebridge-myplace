@@ -2,46 +2,37 @@
 const { scanDevicesWithOpenPort } = require("./scanDevicesWithOpenPort");
 const chalk = require("chalk");
 
-async function devicesAutoDiscovery(config, log, portsToTry) {
-  let foundDevices = [];
+async function devicesAutoDiscovery(config, log, portsToTry, excludedIPs = new Set()) {
+  const foundDevices = [];
+  const excluded = new Set(excludedIPs);
 
-  for (const port of [...portsToTry]) { // copy so we can safely mutate
+  for (const port of [...portsToTry]) {
     log.info(chalk.green(`🔍 Scanning for devices with port ${port} open...`));
-    portsToTry = portsToTry.filter(p => p !== port);
 
     try {
-      const { AAIP1, AAIP2, AAIP3 } = await scanDevicesWithOpenPort(port);
+      const { AAIP1, AAIP2, AAIP3 } =
+        await scanDevicesWithOpenPort(port, excluded);
 
-      foundDevices = [
-        {
-          name: config.devices?.[0]?.name ?? "Aircon",
-          ipAddress: AAIP1,
-          port,
-          extraTimers: config.devices?.[0]?.extraTimers ?? false,
-          debug: config.devices?.[0]?.debug ?? false,
-        },
-        {
-          name: config.devices?.[1]?.name ?? "Aircon2",
-          ipAddress: AAIP2,
-          port,
-          extraTimers: config.devices?.[1]?.extraTimers ?? false,
-          debug: config.devices?.[1]?.debug ?? false,
-        },
-        {
-          name: config.devices?.[2]?.name ?? "Aircon3",
-          ipAddress: AAIP3,
-          port,
-          extraTimers: config.devices?.[2]?.extraTimers ?? false,
-          debug: config.devices?.[2]?.debug ?? false,
-        },
-      ].filter(d => d.ipAddress); // remove empty devices
+      const discoveredIPs = [AAIP1, AAIP2, AAIP3].filter(Boolean);
 
-      if (foundDevices.length > 0) {
-        log.info(`✅ Found ${foundDevices.length} devices on port ${port}`);
-        break;
-      } else {
-        log.warn(`⚠️ No devices found on port ${port}, trying next...`);
+      for (const ip of discoveredIPs) {
+        if (!excluded.has(ip)) {
+          foundDevices.push({
+            ipAddress: ip,
+            port
+          });
+
+          // Prevent rediscovering the same IP on another port
+          excluded.add(ip);
+        }
       }
+
+      if (discoveredIPs.length > 0) {
+        log.info(`✅ Found ${discoveredIPs.length} device(s) on port ${port}`);
+      } else {
+        log.warn(`⚠️ No new devices discovered on port ${port}, trying next...`);
+      }
+
     } catch (err) {
       log.error(`❌ Scan failed on port ${port}: ${err.message}`);
     }

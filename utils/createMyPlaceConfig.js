@@ -5,7 +5,6 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
   const path = require("path");
 
   const MYPLACE_SH_PATH = path.join(pluginPath, "MyPlace.sh");
-
   // Define variables
   let myPlaceModelQueue = {};
   let myPlaceConstants = { constants: [] };
@@ -208,21 +207,53 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
     myPlaceAccessories.accessories.push(myPlaceZoneFan);
   }
 
-  function createZoneFanv2(name, thisZoneName, zoneStr, ac, IPA) {
+  function createZoneFanv2(name, zoneStr, ac, IPA) {
     let ac_l = ` ${ac}`;
     if (ac_l === " ac1") ac_l = "";
 
-    // Create the base Fanv2 accessory
+    // Build the zone fan object
     const myPlaceZoneFanv2 = {
       type: "Fanv2",
       displayName: name,
       active: 0,
+      currentFanState: 0,
+      rotationSpeed: 100,
+      name: name,
+      ...myPlaceModelQueue,
+      polling: [
+        { characteristic: "active" },
+        { characteristic: "currentFanState" },
+        { characteristic: "rotationSpeed" }
+      ],
+      props: {
+        rotationSpeed: {
+          minStep: 5
+        }
+      },
+      state_cmd: `'${MYPLACE_SH_PATH}'`,
+      state_cmd_suffix: `${zoneStr} ${IPA}${ac_l}`
+    };
+
+    myPlaceAccessories.accessories.push(myPlaceZoneFanv2);
+  }
+
+  function createtZoneFanv2(name, thisZoneName, zoneStr, ac, IPA) {
+    let ac_l = ` ${ac}`;
+    if (ac_l === " ac1") ac_l = "";
+
+    // Create the base Fanv2 accessory
+    const myPlacetZoneFanv2 = {
+      type: "Fanv2",
+      displayName: name,
+      active: 0,
+      currentFanState: 0,
       rotationSpeed: 100,
       rotationDirection: 1,
       name: name,
       ...myPlaceModelQueue,
       polling: [
         { characteristic: "active" },
+        { characteristic: "currentFanState" },
         { characteristic: "rotationSpeed" },
         { characteristic: "rotationDirection" }
       ],
@@ -237,15 +268,15 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
     };
 
     // Call the external function to generate the linked thermostat accessory
-    const myPlaceZoneThermostatLinkedTypes = createZoneThermostat(`${thisZoneName} Thermostat`, zoneStr, ac, IPA);
+    const myPlacetZoneThermostatLinkedTypes = createtZoneThermostat(`${thisZoneName} Thermostat`, zoneStr, ac, IPA);
 
     // Append linked thermostat
-    myPlaceZoneFanv2.linkedTypes.push(myPlaceZoneThermostatLinkedTypes);
+    myPlacetZoneFanv2.linkedTypes.push(myPlacetZoneThermostatLinkedTypes);
 
-    myPlaceAccessories.accessories.push(myPlaceZoneFanv2);
+    myPlaceAccessories.accessories.push(myPlacetZoneFanv2);
   }
 
-  function createZoneThermostat(name, zone, ac, IPA) {
+  function createtZoneThermostat(name, zone, ac, IPA) {
     let ac_l = ` ${ac}`;
     if (ac_l === " ac1") ac_l = "";
 
@@ -279,20 +310,22 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
     };
   }
 
-  function createZoneFanv2noRotationDirection(name, thisZoneName, zoneStr, ac, IPA) {
+  function createtZoneFanv2noRotationDirection(name, thisZoneName, zoneStr, ac, IPA) {
     let ac_l = ` ${ac}`;
     if (ac_l === " ac1") ac_l = "";
 
     // Build Fanv2 object without rotationDirection
-    const myPlaceZoneFanv2noRotationDirection = {
+    const myPlacetZoneFanv2noRotationDirection = {
       type: "Fanv2",
       displayName: name,
       active: 0,
+      currentFanState: 0,
       rotationSpeed: 100,
       name: name,
       ...myPlaceModelQueue,
       polling: [
         { characteristic: "active" },
+        { characteristic: "currentFanState" },
         { characteristic: "rotationSpeed" }
       ],
       props: {
@@ -306,12 +339,12 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
     };
 
     // Generate linked thermostat accessory
-    const myPlaceZoneThermostatLinkedTypes = createZoneThermostat(`${thisZoneName} Thermostat`, zoneStr, ac, IPA);
+    const myPlacetZoneThermostatLinkedTypes = createtZoneThermostat(`${thisZoneName} Thermostat`, zoneStr, ac, IPA);
 
     // Add linked thermostat
-    myPlaceZoneFanv2noRotationDirection.linkedTypes.push(myPlaceZoneThermostatLinkedTypes);
+    myPlacetZoneFanv2noRotationDirection.linkedTypes.push(myPlacetZoneThermostatLinkedTypes);
 
-    myPlaceAccessories.accessories.push(myPlaceZoneFanv2noRotationDirection);
+    myPlaceAccessories.accessories.push(myPlacetZoneFanv2noRotationDirection);
   }
 
   function createLightbulbNoDimmer(name, id, IPA) {
@@ -373,6 +406,28 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
       ...myPlaceModelQueue,
       polling: [
         { characteristic: "on" }
+      ],
+      state_cmd: `'${MYPLACE_SH_PATH}'`,
+      state_cmd_suffix: `ligID:${id} ${IPA}`
+    };
+
+    myPlaceAccessories.accessories.push(myPlaceFanNoRotationSpeed);
+  }
+
+  function createFanv2NoRotationSpeed(name, id, IPA) {
+    // Remove quotes from id
+    id = id.replace(/"/g, "");
+
+    const myPlaceFanNoRotationSpeed = {
+      type: "Fanv2",
+      displayName: name,
+      active: 0,
+      currentFanState: 0,
+      name: name,
+      ...myPlaceModelQueue,
+      polling: [
+        { characteristic: "active" },
+        { characteristic: "currentFanState" }
       ],
       state_cmd: `'${MYPLACE_SH_PATH}'`,
       state_cmd_suffix: `ligID:${id} ${IPA}`
@@ -543,11 +598,11 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
           const thisZoneName = myAirData.aircons?.[ac]?.zones?.[zoneStr]?.name ?? "";
           const rssi = myAirData.aircons?.[ac]?.zones?.[zoneStr]?.rssi ?? 0;
           if (rssi === 0) {
-            createZoneFan(`${thisZoneName} Zone`, zoneStr, ac, IPA);
+            createZoneFanv2(`${thisZoneName} Zone`, zoneStr, ac, IPA);
           } else if (myZoneValue !== 0) {
-            createZoneFanv2(`${thisZoneName} Zone`, thisZoneName, zoneStr, ac, IPA);
+            createtZoneFanv2(`${thisZoneName} Zone`, thisZoneName, zoneStr, ac, IPA);
           } else {
-            createZoneFanv2noRotationDirection(`${thisZoneName} Zone`, thisZoneName, zoneStr, ac, IPA);
+            createtZoneFanv2noRotationDirection(`${thisZoneName} Zone`, thisZoneName, zoneStr, ac, IPA);
           }
         }
       }
@@ -564,7 +619,7 @@ async function createMyPlaceConfig(config, IPs, pluginPath, log) {
         // All switches with names starting with "Fan " or "Ex " and those ending with " Fan" or " Ex" will consider to be Fan accessories
         const fanPattern = /^(Fan |Ex )|( Fan| Ex)$/;
         if (fanPattern.test(name)) {
-          createFanNoRotationSpeed(name, id, IPA);
+          createFanv2NoRotationSpeed(name, id, IPA);
         } else if (value === null) {
           createLightbulbNoDimmer(name, id, IPA);
         } else {

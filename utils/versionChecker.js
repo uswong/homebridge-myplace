@@ -5,8 +5,6 @@
 // It not only uses Promises but creates Promises
 // and is documented as such.
 
-const latestVersion = require( "latest-version" );
-
 // Retrieve the package information that contains
 // things like the current version.
 const myPkg = require( "../package.json" );
@@ -25,6 +23,7 @@ function splitVersion( version )
 // given to us by latestVersion.
 const getLatestVersion = async ( ) =>
 {
+   const { default: latestVersion } = await import( "latest-version" );
    return latestVersion( myPkg.name );
 }
 

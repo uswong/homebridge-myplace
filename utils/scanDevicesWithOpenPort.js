@@ -44,18 +44,24 @@ function checkPort(ip, port, timeout = 500) {
 }
 
 // Main scanning function
-async function scanDevicesWithOpenPort(port = 2025) {
+async function scanDevicesWithOpenPort(port = 2025, excludedIPs = new Set()) {
   const localIP = getLocalIP();
-  if (!localIP) throw new Error('❌ Local IP not found');
+  if (!localIP) throw new Error('❌Local IP not found');
 
   const baseIP = getBaseIP(localIP);
   const tasks = [];
 
   for (let i = 2; i <= 254; i++) {
     const ip = `${baseIP}.${i}`;
-    if (ip !== localIP) {
+
+    if (ip !== localIP && !excludedIPs.has(ip)) {
       tasks.push(checkPort(ip, port));
     }
+  }
+
+  // Include localhost unless excluded
+  if (!excludedIPs.has('127.0.0.1')) {
+    tasks.push(checkPort('127.0.0.1', port));
   }
 
   const results = await Promise.all(tasks);
