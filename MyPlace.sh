@@ -1115,20 +1115,6 @@ if [ "$io" = "Get" ]; then
             exit 0
          fi
       ;;
-      Active )
-         # use Fanv2 Active characteristic for zone open or close
-         if [ $zoneSpecified = true ]; then
-            # Damper open/closed = Switch on/off = 1/0
-            parseMyAirDataWithJq ".aircons.$ac.zones.$zone.state"
-            if [ "$jqResult" = "open" ]; then
-               echo 1
-               exit 0
-            else
-               echo 0
-               exit 0
-            fi
-         fi
-      ;;
       CurrentFanState )
          # use Fanv2 CurrentFanState characteristic to determine the animated fan is rotating or not
          # if the zone is open and Active is On, then CurrentFanState=2
@@ -1181,7 +1167,7 @@ if [ "$io" = "Get" ]; then
             fi
          fi
       ;;
-      On )
+      On | Active )
          if [[ $fanSpecified = true || $drySpecified = true ]]; then
             # Return value of Off if the zone is closed or the Control Unit is Off.
             # fanSpecified is true when no zone (z01) given or timer given
